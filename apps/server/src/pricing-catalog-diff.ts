@@ -1,25 +1,7 @@
-import { createHash } from "node:crypto";
 import type { PricingEntry } from "@agentic-insights/shared";
 import type { GeneratedPricingCatalog } from "./pricing-catalog-transform.js";
 
-export const MONITORED_PRICING_PROVIDERS = ["anthropic", "dashscope", "google", "openai", "openrouter"] as const;
-
-export type PricingField = "inputUsdPerMillion" | "cachedInputUsdPerMillion" | "outputUsdPerMillion";
-export type PricingChangeKind = "added" | "removed" | "repriced";
-
-export interface PricingFieldChange {
-  field: PricingField;
-  before: number;
-  after: number;
-  percentageChange: number | null;
-}
-
-export interface PricingCatalogChange {
-  provider: string;
-  model: string;
-  kind: PricingChangeKind;
-  fields: PricingFieldChange[];
-}
+export const REQUIRED_PRICING_PROVIDERS = ["anthropic", "dashscope", "google", "openai", "openrouter"] as const;
 
 export interface PricingProviderSummary {
   provider: string;
@@ -31,30 +13,14 @@ export interface PricingProviderSummary {
 export interface PricingCatalogDiffReport {
   sourceRevision: string;
   generatedAt: string;
-  monitoredProviders: string[];
-  decision: "no-change" | "safe" | "blocked";
-  approvedSuspiciousChange: boolean;
-  fingerprint: string;
-  hardFailures: string[];
-  suspiciousReasons: string[];
+  decision: "no-change" | "changed";
   providerSummaries: PricingProviderSummary[];
-  changes: PricingCatalogChange[];
   totalCatalogChangeCount: number;
 }
 
-const PRICE_FIELDS: PricingField[] = [
-  "inputUsdPerMillion",
-  "cachedInputUsdPerMillion",
-  "outputUsdPerMillion"
-];
+const PRICE_FIELDS = ["inputUsdPerMillion", "cachedInputUsdPerMillion", "outputUsdPerMillion"] as const;
 
-export function validateSuspiciousApprovalRequest(
-  approveSuspicious: boolean,
-  sourceRevision: string | null
-): void {
-  if (approveSuspicious && !sourceRevision) {
-    throw new Error("Suspicious pricing approval requires an exact Portkey commit SHA.");
-  }
+export function validateSourceRevision(sourceRevision: string | null): void {
   if (sourceRevision && !/^[a-f0-9]{40,64}$/i.test(sourceRevision)) {
     throw new Error("Portkey source revision must be an exact 40-64 character hexadecimal commit SHA.");
   }
@@ -66,56 +32,6 @@ function entryKey(entry: PricingEntry): string {
 
 function priceSignature(entry: PricingEntry): string {
   return PRICE_FIELDS.map((field) => entry[field]).join(":");
-}
-
-function getPercentageChange(before: number, after: number): number | null {
-  if (before === 0) {
-    return after === 0 ? 0 : null;
-  }
-
-  return Math.abs(after - before) / Math.abs(before);
-}
-
-function buildChanges(current: GeneratedPricingCatalog, candidate: GeneratedPricingCatalog): PricingCatalogChange[] {
-  const currentEntries = new Map(current.entries.map((entry) => [entryKey(entry), entry]));
-  const candidateEntries = new Map(candidate.entries.map((entry) => [entryKey(entry), entry]));
-  const keys = [...new Set([...currentEntries.keys(), ...candidateEntries.keys()])].sort();
-  const changes: PricingCatalogChange[] = [];
-
-  for (const key of keys) {
-    const before = currentEntries.get(key);
-    const after = candidateEntries.get(key);
-
-    if (!before && after) {
-      changes.push({ provider: after.provider, model: after.model, kind: "added", fields: [] });
-      continue;
-    }
-
-    if (before && !after) {
-      changes.push({ provider: before.provider, model: before.model, kind: "removed", fields: [] });
-      continue;
-    }
-
-    if (!before || !after || priceSignature(before) === priceSignature(after)) {
-      continue;
-    }
-
-    const fields = PRICE_FIELDS.flatMap((field): PricingFieldChange[] =>
-      before[field] === after[field]
-        ? []
-        : [
-            {
-              field,
-              before: before[field],
-              after: after[field],
-              percentageChange: getPercentageChange(before[field], after[field])
-            }
-          ]
-    );
-    changes.push({ provider: after.provider, model: after.model, kind: "repriced", fields });
-  }
-
-  return changes;
 }
 
 function getDuplicateSignatures(catalog: GeneratedPricingCatalog): Map<string, string> {
@@ -141,11 +57,7 @@ function getDuplicateSignatures(catalog: GeneratedPricingCatalog): Map<string, s
   );
 }
 
-function validateCatalog(
-  current: GeneratedPricingCatalog,
-  catalog: GeneratedPricingCatalog,
-  monitoredProviders: Set<string>
-): string[] {
+function validateCatalog(current: GeneratedPricingCatalog, catalog: GeneratedPricingCatalog): string[] {
   const failures: string[] = [];
   const providers = new Set(catalog.providerSources.map((source) => source.provider));
   const currentDuplicateSignatures = getDuplicateSignatures(current);
@@ -164,9 +76,9 @@ function validateCatalog(
     failures.push("The model count does not match the generated pricing entries.");
   }
 
-  for (const provider of monitoredProviders) {
+  for (const provider of REQUIRED_PRICING_PROVIDERS) {
     if (!providers.has(provider) || !catalog.entries.some((entry) => entry.provider === provider)) {
-      failures.push(`Monitored provider ${provider} is missing or empty.`);
+      failures.push(`Required provider ${provider} is missing or empty.`);
     }
   }
 
@@ -177,8 +89,7 @@ function validateCatalog(
   }
 
   for (const [key, signature] of candidateDuplicateSignatures) {
-    const provider = key.slice(0, key.indexOf(":"));
-    if (monitoredProviders.has(provider) || currentDuplicateSignatures.get(key) !== signature) {
+    if (currentDuplicateSignatures.get(key) !== signature) {
       failures.push(`New or changed duplicate pricing identity: ${key}.`);
     }
   }
@@ -199,88 +110,56 @@ function validateCatalog(
   return [...new Set(failures)].sort();
 }
 
-function summarizeProviders(changes: PricingCatalogChange[]): PricingProviderSummary[] {
+function summarizeChanges(
+  current: GeneratedPricingCatalog,
+  candidate: GeneratedPricingCatalog
+): PricingProviderSummary[] {
+  const currentEntries = new Map(current.entries.map((entry) => [entryKey(entry), entry]));
+  const candidateEntries = new Map(candidate.entries.map((entry) => [entryKey(entry), entry]));
   const summaries = new Map<string, PricingProviderSummary>();
-  for (const change of changes) {
-    const summary = summaries.get(change.provider) ?? {
-      provider: change.provider,
-      added: 0,
-      removed: 0,
-      repriced: 0
-    };
-    summary[change.kind] += 1;
-    summaries.set(change.provider, summary);
+
+  for (const key of new Set([...currentEntries.keys(), ...candidateEntries.keys()])) {
+    const before = currentEntries.get(key);
+    const after = candidateEntries.get(key);
+    const provider = (after ?? before)!.provider;
+    const summary = summaries.get(provider) ?? { provider, added: 0, removed: 0, repriced: 0 };
+
+    if (!before) {
+      summary.added += 1;
+    } else if (!after) {
+      summary.removed += 1;
+    } else if (priceSignature(before) !== priceSignature(after)) {
+      summary.repriced += 1;
+    } else {
+      continue;
+    }
+
+    summaries.set(provider, summary);
   }
 
   return [...summaries.values()].sort((left, right) => left.provider.localeCompare(right.provider));
 }
 
-function fingerprintReport(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
 export function diffPricingCatalogs(
   current: GeneratedPricingCatalog,
-  candidate: GeneratedPricingCatalog,
-  options: { monitoredProviders?: readonly string[]; approveSuspicious?: boolean } = {}
+  candidate: GeneratedPricingCatalog
 ): PricingCatalogDiffReport {
-  const monitoredProviders = [...(options.monitoredProviders ?? MONITORED_PRICING_PROVIDERS)].sort();
-  const monitoredSet = new Set(monitoredProviders);
-  const allChanges = buildChanges(current, candidate);
-  const changes = allChanges.filter((change) => monitoredSet.has(change.provider));
-  const providerSummaries = summarizeProviders(changes);
-  const hardFailures = validateCatalog(current, candidate, monitoredSet);
-  const suspiciousReasons: string[] = [];
-
-  for (const change of changes) {
-    if (change.kind === "removed") {
-      suspiciousReasons.push(`Monitored model removed: ${change.provider}:${change.model}.`);
-    }
-
-    for (const field of change.fields) {
-      if ((field.before === 0) !== (field.after === 0)) {
-        suspiciousReasons.push(
-          `Price changed between zero and non-zero for ${change.provider}:${change.model} ${field.field}.`
-        );
-      } else if (field.percentageChange !== null && field.percentageChange > 0.2) {
-        suspiciousReasons.push(
-          `Price moved more than 20% for ${change.provider}:${change.model} ${field.field}.`
-        );
-      }
-    }
+  const failures = validateCatalog(current, candidate);
+  if (failures.length > 0) {
+    throw new Error(`Portkey pricing catalog is unusable:\n- ${failures.join("\n- ")}`);
   }
 
-  for (const summary of providerSummaries) {
-    if (summary.added + summary.removed + summary.repriced > 20) {
-      suspiciousReasons.push(`More than 20 models changed for monitored provider ${summary.provider}.`);
-    }
-  }
-
-  const uniqueSuspiciousReasons = [...new Set(suspiciousReasons)].sort();
-  const approvedSuspiciousChange = Boolean(options.approveSuspicious && uniqueSuspiciousReasons.length > 0);
-  const decision =
-    hardFailures.length > 0 || (uniqueSuspiciousReasons.length > 0 && !approvedSuspiciousChange)
-      ? "blocked"
-      : changes.length === 0
-        ? "no-change"
-        : "safe";
-  const fingerprint = fingerprintReport({
-    hardFailures,
-    suspiciousReasons: uniqueSuspiciousReasons,
-    changes
-  });
+  const providerSummaries = summarizeChanges(current, candidate);
+  const totalCatalogChangeCount = providerSummaries.reduce(
+    (total, summary) => total + summary.added + summary.removed + summary.repriced,
+    0
+  );
 
   return {
     sourceRevision: candidate.metadata.sourceRevision,
     generatedAt: candidate.metadata.generatedAt,
-    monitoredProviders,
-    decision,
-    approvedSuspiciousChange,
-    fingerprint,
-    hardFailures,
-    suspiciousReasons: uniqueSuspiciousReasons,
+    decision: totalCatalogChangeCount === 0 ? "no-change" : "changed",
     providerSummaries,
-    changes,
-    totalCatalogChangeCount: allChanges.length
+    totalCatalogChangeCount
   };
 }

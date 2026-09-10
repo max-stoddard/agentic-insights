@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { PricingCatalogDiffReport, PricingCatalogChange } from "./pricing-catalog-diff.js";
+import type { PricingCatalogDiffReport } from "./pricing-catalog-diff.js";
 
 const WORKSPACE_MANIFESTS = [
   "package.json",
@@ -24,7 +24,6 @@ export interface PrepareReleaseOptions {
 export interface PreparedPricingRelease {
   version: string;
   tagName: string;
-  branchName: string;
   title: string;
   releaseNotesPath: string;
 }
@@ -46,27 +45,15 @@ export function nextPatchVersion(version: string): string {
   return `${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
 }
 
-function formatPriceChange(change: PricingCatalogChange): string {
-  if (change.kind === "added") {
-    return `- Added \`${change.model}\``;
-  }
-  if (change.kind === "removed") {
-    return `- Removed \`${change.model}\``;
-  }
-
-  const fields = change.fields
-    .map((field) => `${field.field.replace("UsdPerMillion", "")}: $${field.before} → $${field.after}`)
-    .join(", ");
-  return `- Repriced \`${change.model}\` (${fields})`;
-}
-
 export function formatPricingReleaseNotes(version: string, report: PricingCatalogDiffReport): string {
-  const sections = report.providerSummaries.map((summary) => {
-    const providerChanges = report.changes.filter((change) => change.provider === summary.provider);
-    return `## ${summary.provider}\n\n${providerChanges.map(formatPriceChange).join("\n")}`;
-  });
+  const summary = report.providerSummaries
+    .map(
+      (provider) =>
+        `- ${provider.provider}: ${provider.added} added, ${provider.removed} removed, ${provider.repriced} repriced`
+    )
+    .join("\n");
 
-  return `# Agentic Insights ${version}\n\nThis automated patch release refreshes the bundled Portkey MIT pricing catalog used for coding-agent impact estimates.\n\n- Portkey source revision: [\`${report.sourceRevision.slice(0, 12)}\`](https://github.com/Portkey-AI/models/commit/${report.sourceRevision})\n- Monitored providers: ${report.monitoredProviders.join(", ")}\n- Catalog changes bundled: ${report.totalCatalogChangeCount}\n\n${sections.join("\n\n")}\n`;
+  return `# Agentic Insights ${version}\n\nThis automated patch release refreshes the bundled Portkey MIT pricing catalog used for coding-agent impact estimates.\n\n- Portkey source revision: [\`${report.sourceRevision.slice(0, 12)}\`](https://github.com/Portkey-AI/models/commit/${report.sourceRevision})\n- Catalog changes bundled: ${report.totalCatalogChangeCount}\n\n## Provider summary\n\n${summary}\n`;
 }
 
 function getObject(value: unknown, name: string): JsonObject {
@@ -78,8 +65,8 @@ function getObject(value: unknown, name: string): JsonObject {
 
 export async function preparePricingRelease(options: PrepareReleaseOptions): Promise<PreparedPricingRelease> {
   const report = await readJson<PricingCatalogDiffReport>(options.reportPath);
-  if (report.decision !== "safe") {
-    throw new Error(`Pricing report decision must be safe, received ${report.decision}.`);
+  if (report.decision !== "changed") {
+    throw new Error(`Pricing report decision must be changed, received ${report.decision}.`);
   }
   if (!/^[a-f0-9]{40,64}$/i.test(report.sourceRevision)) {
     throw new Error("Pricing report must identify an exact Portkey commit SHA.");
@@ -126,7 +113,6 @@ export async function preparePricingRelease(options: PrepareReleaseOptions): Pro
   return {
     version,
     tagName,
-    branchName: `automation/pricing-${tagName}`,
     title: `chore [MS]: refresh model pricing for ${tagName}`,
     releaseNotesPath
   };

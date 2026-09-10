@@ -7,9 +7,6 @@ on:
         description: Existing release tag to publish
         required: true
         type: string
-    secrets:
-      NPM_TOKEN:
-        required: false
   workflow_dispatch:
     inputs:
       tag_name:
@@ -24,14 +21,12 @@ concurrency:
 permissions:
   contents: write
   id-token: write
-  packages: write
 
 jobs:
   publish:
     name: Publish npm package
     runs-on: ubuntu-latest
     env:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
       TAG_NAME: ${{ inputs.tag_name }}
 
     steps:
@@ -104,44 +99,9 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish npm package with automation token
-        if: ${{ steps.npm_status.outputs.exists != 'true' && env.NPM_TOKEN != '' }}
-        run: npm publish -w agentic-insights --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ env.NPM_TOKEN }}
-
-      - name: Publish npm package with trusted publishing
-        if: ${{ steps.npm_status.outputs.exists != 'true' && env.NPM_TOKEN == '' }}
-        run: npm publish -w agentic-insights --access public --provenance
-
-      - name: Prepare GitHub Packages mirror
-        run: node ./packages/cli/scripts/prepare-github-package.mjs
-
-      - name: Set up Node.js for GitHub Packages
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          registry-url: https://npm.pkg.github.com
-          scope: "@max-stoddard"
-
-      - name: Check GitHub Packages publish status
-        id: github_package_status
-        shell: bash
-        run: |
-          PACKAGE_VERSION="$(node -p "require('./packages/cli/package.json').version")"
-          if npm view "@max-stoddard/agentic-insights@${PACKAGE_VERSION}" version --registry https://npm.pkg.github.com >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish GitHub Packages mirror
-        if: ${{ steps.github_package_status.outputs.exists != 'true' }}
-        run: npm publish ./packages/cli/.github-package
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish npm package
+        if: ${{ steps.npm_status.outputs.exists != 'true' }}
+        run: npm publish -w agentic-insights --access public
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2

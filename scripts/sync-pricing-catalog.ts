@@ -4,8 +4,7 @@ import { fileURLToPath } from "node:url";
 import { GENERATED_PRICING_CATALOG } from "../apps/server/src/generated/pricing-catalog.js";
 import {
   diffPricingCatalogs,
-  type PricingCatalogDiffReport,
-  validateSuspiciousApprovalRequest
+  validateSourceRevision
 } from "../apps/server/src/pricing-catalog-diff.js";
 import {
   type GeneratedPricingCatalog,
@@ -32,24 +31,17 @@ interface SyncArguments {
   outputPath: string;
   reportPath: string | null;
   sourceRevision: string | null;
-  approveSuspicious: boolean;
 }
 
 function parseArguments(argv: string[]): SyncArguments {
   const args: SyncArguments = {
     outputPath: DEFAULT_OUTPUT_PATH,
     reportPath: null,
-    sourceRevision: null,
-    approveSuspicious: false
+    sourceRevision: null
   };
 
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
-    if (value === "--approve-suspicious") {
-      args.approveSuspicious = true;
-      continue;
-    }
-
     const next = argv[index + 1];
     if ((value === "--output" || value === "--report" || value === "--source-revision") && !next) {
       throw new Error(`Missing value for ${value}.`);
@@ -69,7 +61,7 @@ function parseArguments(argv: string[]): SyncArguments {
     }
   }
 
-  validateSuspiciousApprovalRequest(args.approveSuspicious, args.sourceRevision);
+  validateSourceRevision(args.sourceRevision);
 
   return args;
 }
@@ -155,12 +147,8 @@ async function writeFailureReport(reportPath: string | null, error: unknown, req
   }
 
   const message = error instanceof Error ? error.message : String(error);
-  const report: Partial<PricingCatalogDiffReport> & { decision: "blocked"; error: string } = {
+  const report: { sourceRevision: string; error: string } = {
     sourceRevision: requestedRevision ?? "unresolved",
-    decision: "blocked",
-    fingerprint: "sync-failure",
-    hardFailures: [message],
-    suspiciousReasons: [],
     error: message
   };
   await writeJson(reportPath, report);
@@ -176,9 +164,7 @@ async function main() {
       throw new Error("Pricing catalog generation was not deterministic.");
     }
 
-    const report = diffPricingCatalogs(GENERATED_PRICING_CATALOG, catalog, {
-      approveSuspicious: args.approveSuspicious
-    });
+    const report = diffPricingCatalogs(GENERATED_PRICING_CATALOG, catalog);
     await fs.mkdir(path.dirname(args.outputPath), { recursive: true });
     await fs.writeFile(args.outputPath, firstOutput);
     if (args.reportPath) {

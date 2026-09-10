@@ -59,43 +59,29 @@ describe("release metadata", () => {
     expect(cliPackage.bugs.url).toBe("https://github.com/max-stoddard/agentic-insights/issues");
   });
 
-  it("keeps release workflow wired to npm, GitHub Packages, and GitHub Releases", () => {
+  it("keeps release workflow wired to npm trusted publishing and GitHub Releases", () => {
     const releaseWorkflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
 
-    expect(releaseWorkflow).toContain("packages: write");
+    expect(releaseWorkflow).toContain("id-token: write");
     expect(releaseWorkflow).toContain("workflow_call:");
     expect(releaseWorkflow).toContain("workflow_dispatch:");
     expect(releaseWorkflow).toContain("tag_name:");
-    expect(releaseWorkflow).toContain("NPM_TOKEN: ${{ secrets.NPM_TOKEN }}");
     expect(releaseWorkflow).toContain("ref: ${{ inputs.tag_name }}");
     expect(releaseWorkflow).toContain("fetch-depth: 0");
     expect(releaseWorkflow).toContain("npm config delete always-auth --location=user || true");
     expect(releaseWorkflow).toContain("Check npm publish status");
     expect(releaseWorkflow).toContain('npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version --registry https://registry.npmjs.org');
-    expect(releaseWorkflow).toContain("Check GitHub Packages publish status");
-    expect(releaseWorkflow).toContain("env.NPM_TOKEN != ''");
-    expect(releaseWorkflow).toContain("env.NPM_TOKEN == ''");
     expect(releaseWorkflow).toContain("steps.npm_status.outputs.exists != 'true'");
-    expect(releaseWorkflow).toContain("steps.github_package_status.outputs.exists != 'true'");
-    expect(releaseWorkflow).toContain("NODE_AUTH_TOKEN: ${{ env.NPM_TOKEN }}");
-    expect(releaseWorkflow).toContain("npm publish -w agentic-insights --access public --provenance");
-    expect(releaseWorkflow).toContain("node ./packages/cli/scripts/prepare-github-package.mjs");
-    expect(releaseWorkflow).toContain("Set up Node.js for GitHub Packages");
-    expect(releaseWorkflow).toContain('scope: "@max-stoddard"');
-    expect(releaseWorkflow).toContain("npm publish ./packages/cli/.github-package");
-    expect(releaseWorkflow).toContain("https://npm.pkg.github.com");
+    expect(releaseWorkflow).toContain("npm publish -w agentic-insights --access public");
     expect(releaseWorkflow).toContain("tag_name: ${{ inputs.tag_name }}");
     expect(releaseWorkflow).toContain("softprops/action-gh-release@v2");
+    expect(releaseWorkflow).not.toContain("NPM_TOKEN");
+    expect(releaseWorkflow).not.toContain("npm.pkg.github.com");
   });
 
-  it("defines guarded daily pricing automation and exact-head release validation", () => {
+  it("defines unattended daily pricing validation and atomic release", () => {
     const ciWorkflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8");
     const syncWorkflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "pricing-sync.yml"), "utf8");
-    const pricingReleaseWorkflow = fs.readFileSync(
-      path.join(repoRoot, ".github", "workflows", "pricing-release.yml"),
-      "utf8"
-    );
-    const incidentReporter = fs.readFileSync(path.join(repoRoot, "scripts", "report-pricing-incident.mjs"), "utf8");
     const releasePreparation = fs.readFileSync(
       path.join(repoRoot, "apps", "server", "src", "pricing-release-preparation.ts"),
       "utf8"
@@ -103,38 +89,27 @@ describe("release metadata", () => {
 
     expect(syncWorkflow).toContain('cron: "17 6 * * *"');
     expect(syncWorkflow).toContain("workflow_dispatch:");
-    expect(syncWorkflow).toContain("source_revision:");
-    expect(syncWorkflow).toContain("approve_suspicious:");
-    expect(syncWorkflow).toContain("check_only:");
-    expect(incidentReporter).toContain('const INCIDENT_LABEL = "pricing-sync-incident"');
-    expect(syncWorkflow).toContain("gh workflow run pricing-release.yml --ref");
     expect(releasePreparation).toContain("chore [MS]: refresh model pricing");
-
-    expect(pricingReleaseWorkflow).toContain("expected_head_sha:");
-    expect(pricingReleaseWorkflow).toContain("ubuntu-latest");
-    expect(pricingReleaseWorkflow).toContain("macos-latest");
-    expect(pricingReleaseWorkflow).toContain("windows-latest");
-    expect(pricingReleaseWorkflow).toContain("npm run test:pack");
-    expect(pricingReleaseWorkflow).toContain("--match-head-commit");
-    expect(pricingReleaseWorkflow).toContain("baseRefOid");
-    expect(pricingReleaseWorkflow).toContain("Main changed after cross-platform validation");
-    expect(pricingReleaseWorkflow).toContain("Required pricing release files are missing");
-    expect(pricingReleaseWorkflow).toContain("Pricing PR is missing its automation label");
-    expect(pricingReleaseWorkflow).toContain("uses: ./.github/workflows/release.yml");
-    expect(pricingReleaseWorkflow).toContain("report-pricing-incident.mjs");
+    expect(syncWorkflow).toContain("ubuntu-latest");
+    expect(syncWorkflow).toContain("macos-latest");
+    expect(syncWorkflow).toContain("windows-latest");
+    expect(syncWorkflow).toContain("npm run test:pack");
+    expect(syncWorkflow).toContain("git push --atomic origin");
+    expect(syncWorkflow).toContain('"HEAD:main"');
+    expect(syncWorkflow).toContain("Main changed during validation");
+    expect(syncWorkflow).toContain("pricing-source-unavailable");
+    expect(syncWorkflow).toContain("gh issue close");
+    expect(syncWorkflow).toContain("uses: ./.github/workflows/release.yml");
+    expect(syncWorkflow).not.toContain("approve_suspicious");
+    expect(syncWorkflow).not.toContain("gh pr");
+    expect(fs.existsSync(path.join(repoRoot, ".github", "workflows", "pricing-release.yml"))).toBe(false);
+    expect(fs.existsSync(path.join(repoRoot, "scripts", "report-pricing-incident.mjs"))).toBe(false);
     expect(ciWorkflow).toContain("workflow-lint:");
     expect(ciWorkflow).toContain("actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz");
     expect(ciWorkflow).toContain("8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8");
   });
 
-  it("defines the generated GitHub Packages mirror metadata", () => {
-    const mirrorScript = fs.readFileSync(
-      path.join(repoRoot, "packages", "cli", "scripts", "prepare-github-package.mjs"),
-      "utf8"
-    );
-
-    expect(mirrorScript).toContain('name: "@max-stoddard/agentic-insights"');
-    expect(mirrorScript).toContain('"agentic-insights": "dist/index.js"');
-    expect(mirrorScript).toContain("https://npm.pkg.github.com");
+  it("does not maintain a second registry package", () => {
+    expect(fs.existsSync(path.join(repoRoot, "packages", "cli", "scripts", "prepare-github-package.mjs"))).toBe(false);
   });
 });

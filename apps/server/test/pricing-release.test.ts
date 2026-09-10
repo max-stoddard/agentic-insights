@@ -20,29 +20,8 @@ function report(): PricingCatalogDiffReport {
   return {
     sourceRevision: "0123456789abcdef0123456789abcdef01234567",
     generatedAt: "2026-08-25T06:17:00.000Z",
-    monitoredProviders: ["openai"],
-    decision: "safe",
-    approvedSuspiciousChange: false,
-    fingerprint: "fingerprint",
-    hardFailures: [],
-    suspiciousReasons: [],
+    decision: "changed",
     providerSummaries: [{ provider: "openai", added: 1, removed: 0, repriced: 1 }],
-    changes: [
-      { provider: "openai", model: "gpt-new", kind: "added", fields: [] },
-      {
-        provider: "openai",
-        model: "gpt-existing",
-        kind: "repriced",
-        fields: [
-          {
-            field: "inputUsdPerMillion",
-            before: 1,
-            after: 1.1,
-            percentageChange: 0.1
-          }
-        ]
-      }
-    ],
     totalCatalogChangeCount: 2
   };
 }
@@ -99,7 +78,6 @@ describe("automated pricing release preparation", () => {
     expect(result).toMatchObject({
       version: "0.2.1",
       tagName: "v0.2.1",
-      branchName: "automation/pricing-v0.2.1",
       title: "chore [MS]: refresh model pricing for v0.2.1"
     });
 
@@ -121,19 +99,19 @@ describe("automated pricing release preparation", () => {
     expect(fs.readFileSync(path.join(fixture.repoRoot, "apps/server/src/generated/pricing-catalog.ts"), "utf8")).toContain(
       "candidate = true"
     );
-    expect(fs.readFileSync(result.releaseNotesPath, "utf8")).toContain("gpt-new");
+    expect(fs.readFileSync(result.releaseNotesPath, "utf8")).toContain("openai: 1 added, 0 removed, 1 repriced");
   });
 
-  it("rejects blocked reports", async () => {
+  it("rejects no-change reports", async () => {
     const fixture = createReleaseFixture();
-    const blocked = { ...report(), decision: "blocked" };
-    writeJson(fixture.reportPath, blocked);
-    await expect(preparePricingRelease(fixture)).rejects.toThrow(/must be safe/);
+    const unchanged = { ...report(), decision: "no-change" };
+    writeJson(fixture.reportPath, unchanged);
+    await expect(preparePricingRelease(fixture)).rejects.toThrow(/must be changed/);
   });
 
-  it("formats auditable source and price changes", () => {
+  it("formats auditable source and provider summaries", () => {
     const notes = formatPricingReleaseNotes("0.2.1", report());
     expect(notes).toContain("0123456789ab");
-    expect(notes).toContain("input: $1 → $1.1");
+    expect(notes).toContain("openai: 1 added, 0 removed, 1 repriced");
   });
 });

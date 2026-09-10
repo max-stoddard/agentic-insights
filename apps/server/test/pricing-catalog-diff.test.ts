@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  MONITORED_PRICING_PROVIDERS,
+  REQUIRED_PRICING_PROVIDERS,
   diffPricingCatalogs,
-  validateSuspiciousApprovalRequest
+  validateSourceRevision
 } from "../src/pricing-catalog-diff.js";
 import type { GeneratedPricingCatalog } from "../src/pricing-catalog-transform.js";
 
@@ -12,7 +12,7 @@ function catalog(
   overrides: Partial<Record<string, Array<{ model: string; input: number; cached?: number; output: number }>>> = {}
 ): GeneratedPricingCatalog {
   const providers = Object.fromEntries(
-    MONITORED_PRICING_PROVIDERS.map((provider) => [
+    REQUIRED_PRICING_PROVIDERS.map((provider) => [
       provider,
       [{ model: `${provider}-model`, input: 1, cached: 0.1, output: 2 }]
     ])
@@ -55,79 +55,66 @@ function catalog(
   };
 }
 
-describe("pricing catalog safeguards", () => {
-  it("ignores metadata and unmonitored-only changes", () => {
-    const current = catalog({ extra: [{ model: "one", input: 1, output: 2 }] });
-    const candidate = catalog({ extra: [{ model: "two", input: 1, output: 2 }] });
+describe("pricing catalog validation and changes", () => {
+  it("ignores metadata-only changes", () => {
+    const candidate = catalog();
+    candidate.metadata.generatedAt = "2026-08-26T06:17:00.000Z";
 
-    expect(diffPricingCatalogs(current, candidate)).toMatchObject({
+    expect(diffPricingCatalogs(catalog(), candidate)).toEqual({
+      sourceRevision: REVISION,
+      generatedAt: "2026-08-26T06:17:00.000Z",
       decision: "no-change",
-      changes: [],
-      totalCatalogChangeCount: 2
+      providerSummaries: [],
+      totalCatalogChangeCount: 0
     });
   });
 
-  it("allows small valid additions and repricings", () => {
-    const current = catalog();
+  it("accepts additions, removals, and repricing across every provider", () => {
+    const current = catalog({
+      extra: [
+        { model: "removed", input: 1, output: 2 },
+        { model: "repriced", input: 1, output: 2 }
+      ]
+    });
     const candidate = catalog({
-      openai: [
-        { model: "openai-model", input: 1.1, cached: 0.1, output: 2 },
-        { model: "new-codex", input: 1, cached: 0.1, output: 3 }
+      extra: [
+        { model: "repriced", input: 100, output: 0 },
+        { model: "added", input: 1, output: 2 }
       ]
     });
 
-    const report = diffPricingCatalogs(current, candidate);
-    expect(report.decision).toBe("safe");
-    expect(report.providerSummaries).toContainEqual({ provider: "openai", added: 1, removed: 0, repriced: 1 });
-  });
-
-  it("allows price movement at exactly twenty percent", () => {
-    const candidate = catalog({
-      openai: [{ model: "openai-model", input: 1.2, cached: 0.1, output: 2 }]
+    expect(diffPricingCatalogs(current, candidate)).toMatchObject({
+      decision: "changed",
+      providerSummaries: [{ provider: "extra", added: 1, removed: 1, repriced: 1 }],
+      totalCatalogChangeCount: 3
     });
-    expect(diffPricingCatalogs(catalog(), candidate).decision).toBe("safe");
   });
 
-  it.each([
-    ["a removal", catalog({ openai: [{ model: "retained", input: 1, cached: 0.1, output: 2 }] })],
-    ["a zero-price transition", catalog({ openai: [{ model: "openai-model", input: 1, cached: 0, output: 2 }] })],
-    ["a price movement over twenty percent", catalog({ openai: [{ model: "openai-model", input: 1.21, cached: 0.1, output: 2 }] })],
-    [
-      "more than twenty changed models",
-      catalog({
-        openai: Array.from({ length: 22 }, (_, index) => ({
-          model: index === 0 ? "openai-model" : `new-${index}`,
-          input: 1,
-          cached: 0.1,
-          output: 2
-        }))
-      })
-    ]
-  ])("blocks suspicious change: %s", (_label, candidate) => {
-    const report = diffPricingCatalogs(catalog(), candidate);
-    expect(report.decision).toBe("blocked");
-    expect(report.suspiciousReasons.length).toBeGreaterThan(0);
-    expect(report.hardFailures).toEqual([]);
+  it("accepts large valid updates without approval", () => {
+    const candidate = catalog({
+      openai: Array.from({ length: 30 }, (_, index) => ({
+        model: index === 0 ? "openai-model" : `new-${index}`,
+        input: 10,
+        cached: 0,
+        output: 20
+      }))
+    });
+
+    expect(diffPricingCatalogs(catalog(), candidate)).toMatchObject({
+      decision: "changed",
+      providerSummaries: [{ provider: "openai", added: 29, removed: 0, repriced: 1 }]
+    });
   });
 
-  it("allows an exact-revision caller to approve only suspicious thresholds", () => {
-    const candidate = catalog({ openai: [{ model: "retained", input: 1, cached: 0.1, output: 2 }] });
-    const report = diffPricingCatalogs(catalog(), candidate, { approveSuspicious: true });
-
-    expect(report.decision).toBe("safe");
-    expect(report.approvedSuspiciousChange).toBe(true);
-    expect(report.suspiciousReasons.length).toBeGreaterThan(0);
-  });
-
-  it("requires an exact source revision for suspicious approval", () => {
-    expect(() => validateSuspiciousApprovalRequest(true, null)).toThrow(/requires an exact/);
-    expect(() => validateSuspiciousApprovalRequest(true, "main")).toThrow(/exact 40-64/);
-    expect(() => validateSuspiciousApprovalRequest(true, REVISION)).not.toThrow();
+  it("validates optional exact source revisions", () => {
+    expect(() => validateSourceRevision(null)).not.toThrow();
+    expect(() => validateSourceRevision("main")).toThrow(/exact 40-64/);
+    expect(() => validateSourceRevision(REVISION)).not.toThrow();
   });
 
   it.each([
     [
-      "missing monitored provider",
+      "missing required provider",
       () => {
         const value = catalog();
         value.providerSources = value.providerSources.filter((source) => source.provider !== "google");
@@ -203,33 +190,22 @@ describe("pricing catalog safeguards", () => {
         return value;
       }
     ]
-  ])("hard-blocks invalid catalog: %s", (_label, buildCandidate) => {
-    const report = diffPricingCatalogs(catalog(), buildCandidate());
-    expect(report.decision).toBe("blocked");
-    expect(report.hardFailures.length).toBeGreaterThan(0);
-    expect(diffPricingCatalogs(catalog(), buildCandidate(), { approveSuspicious: true }).decision).toBe("blocked");
+  ])("rejects unusable catalog: %s", (_label, buildCandidate) => {
+    expect(() => diffPricingCatalogs(catalog(), buildCandidate())).toThrow(/catalog is unusable/);
   });
 
-  it("produces stable incident fingerprints", () => {
-    const candidate = catalog({ openai: [] });
-    expect(diffPricingCatalogs(catalog(), candidate).fingerprint).toBe(
-      diffPricingCatalogs(catalog(), candidate).fingerprint
-    );
-  });
-
-  it("grandfathers unchanged unmonitored case collisions but blocks new ones", () => {
+  it("grandfathers unchanged case collisions but rejects new ones", () => {
     const existingCollision = {
       extra: [
         { model: "Model-A", input: 1, output: 2 },
         { model: "model-a", input: 1.5, output: 3 }
       ]
     };
-    expect(diffPricingCatalogs(catalog(existingCollision), catalog(existingCollision)).hardFailures).toEqual([]);
+    expect(diffPricingCatalogs(catalog(existingCollision), catalog(existingCollision)).decision).toBe("no-change");
 
     const candidate = catalog(existingCollision);
-    expect(diffPricingCatalogs(catalog({ extra: [{ model: "Model-A", input: 1, output: 2 }] }), candidate)).toMatchObject({
-      decision: "blocked",
-      hardFailures: ["New or changed duplicate pricing identity: extra:model-a."]
-    });
+    expect(() =>
+      diffPricingCatalogs(catalog({ extra: [{ model: "Model-A", input: 1, output: 2 }] }), candidate)
+    ).toThrow(/New or changed duplicate pricing identity: extra:model-a/);
   });
 });

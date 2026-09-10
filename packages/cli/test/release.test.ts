@@ -97,6 +97,9 @@ describe("release metadata", () => {
     expect(syncWorkflow).toContain("git push --atomic origin");
     expect(syncWorkflow).toContain('"HEAD:main"');
     expect(syncWorkflow).toContain("Main changed during validation");
+    expect(syncWorkflow).toContain("${{ runner.temp }}/pricing-release.patch");
+    expect(syncWorkflow).toContain("${{ runner.temp }}/pricing-release-report.json");
+    expect(syncWorkflow).not.toContain("pricing-release-*");
     expect(syncWorkflow).toContain("pricing-source-unavailable");
     expect(syncWorkflow).toContain("gh issue close");
     expect(syncWorkflow).toContain("uses: ./.github/workflows/release.yml");

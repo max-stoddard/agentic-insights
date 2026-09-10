@@ -219,17 +219,25 @@ Releases are cut from GitHub Actions on tags like `v0.2.0`.
 The release workflow:
 
 1. Runs `npm run lint`, `npm run test`, `npm run build`, and `npm run test:pack`
-2. Publishes `agentic-insights` to npm with `NPM_TOKEN` if provided, otherwise with trusted publishing and provenance
-3. Generates a scoped mirror package and publishes `@max-stoddard/agentic-insights` to GitHub Packages
-4. Creates a GitHub Release from `.github/release-notes/vX.Y.Z.md`
+2. Publishes `agentic-insights` to npm through trusted publishing
+3. Creates a GitHub Release from `.github/release-notes/vX.Y.Z.md`
 
 Before cutting a release:
 
-1. For the first npm publish of `agentic-insights`, add the `NPM_TOKEN` GitHub Actions secret for the npm account that will own the package
+1. Configure npm trusted publishing for `max-stoddard/agentic-insights` and `.github/workflows/release.yml`
 2. Add a matching release notes file at `.github/release-notes/vX.Y.Z.md`
-3. Run the release workflow for the existing tag from GitHub Actions using the `tag_name` input, or push a fresh release tag
-4. After the first successful npm publish, configure npm trusted publishing for `max-stoddard/agentic-insights` and `.github/workflows/release.yml`, then remove `NPM_TOKEN`
-5. Verify `@max-stoddard/agentic-insights` is available on GitHub Packages
+3. Run the release workflow for the existing tag from GitHub Actions using the `tag_name` input
+4. Verify the version is available from npm and its GitHub Release exists
+
+Daily pricing updates run without a pull request or human approval. The pricing workflow:
+
+1. Fetches and validates the latest Portkey catalog at an exact commit
+2. Exits without a release when model pricing is unchanged
+3. Validates the exact release patch on Linux, macOS, and Windows
+4. Atomically pushes the tested commit and tag to `main`, then calls the release workflow
+
+A single GitHub issue is maintained only while Portkey pricing cannot be fetched or validated. Other workflow
+failures remain visible in GitHub Actions and are retried without creating issues.
 
 ## References
 

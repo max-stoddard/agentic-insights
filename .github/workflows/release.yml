@@ -1,12 +1,6 @@
 name: Release
 
 on:
-  workflow_call:
-    inputs:
-      tag_name:
-        description: Existing release tag to publish
-        required: true
-        type: string
   workflow_dispatch:
     inputs:
       tag_name:

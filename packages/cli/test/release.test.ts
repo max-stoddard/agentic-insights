@@ -63,7 +63,6 @@ describe("release metadata", () => {
     const releaseWorkflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
 
     expect(releaseWorkflow).toContain("id-token: write");
-    expect(releaseWorkflow).toContain("workflow_call:");
     expect(releaseWorkflow).toContain("workflow_dispatch:");
     expect(releaseWorkflow).toContain("tag_name:");
     expect(releaseWorkflow).toContain("ref: ${{ inputs.tag_name }}");
@@ -77,6 +76,7 @@ describe("release metadata", () => {
     expect(releaseWorkflow).toContain("softprops/action-gh-release@v2");
     expect(releaseWorkflow).not.toContain("NPM_TOKEN");
     expect(releaseWorkflow).not.toContain("npm.pkg.github.com");
+    expect(releaseWorkflow).not.toContain("workflow_call:");
   });
 
   it("defines unattended daily pricing validation and atomic release", () => {
@@ -102,7 +102,9 @@ describe("release metadata", () => {
     expect(syncWorkflow).not.toContain("pricing-release-*");
     expect(syncWorkflow).toContain("pricing-source-unavailable");
     expect(syncWorkflow).toContain("gh issue close");
-    expect(syncWorkflow).toContain("uses: ./.github/workflows/release.yml");
+    expect(syncWorkflow).toContain("gh workflow run release.yml --ref main");
+    expect(syncWorkflow).toContain("gh run watch");
+    expect(syncWorkflow).toContain("actions: write");
     expect(syncWorkflow).not.toContain("approve_suspicious");
     expect(syncWorkflow).not.toContain("gh pr");
     expect(fs.existsSync(path.join(repoRoot, ".github", "workflows", "pricing-release.yml"))).toBe(false);

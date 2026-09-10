@@ -10,6 +10,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: write
   contents: write
   id-token: write
   issues: write
@@ -283,6 +284,19 @@ jobs:
       - prepare
       - finalize
     if: ${{ needs.prepare.outputs.decision == 'changed' }}
-    uses: ./.github/workflows/release.yml
-    with:
-      tag_name: ${{ needs.prepare.outputs.tag_name }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Dispatch and monitor release
+        shell: bash
+        run: |
+          RELEASE_URL="$(gh workflow run release.yml --ref main -f tag_name="${{ needs.prepare.outputs.tag_name }}")"
+          RELEASE_RUN_ID="${RELEASE_URL##*/}"
+          if [[ ! "$RELEASE_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "Unable to resolve the dispatched release run from: $RELEASE_URL"
+            exit 1
+          fi
+          echo "Release workflow: $RELEASE_URL" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$RELEASE_RUN_ID" --exit-status

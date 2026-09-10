@@ -81,9 +81,9 @@ jobs:
               [
                 "The daily pricing sync could not use the Portkey catalog.",
                 "",
-                `- Source revision: \`${report.sourceRevision}\``,
-                `- Error: ${report.error}`,
-                `- Workflow run: ${process.env.RUN_URL}`
+                "- Source revision: `" + report.sourceRevision + "`",
+                "- Error: " + report.error,
+                "- Workflow run: " + process.env.RUN_URL
               ].join("\n") + "\n"
             );
           '

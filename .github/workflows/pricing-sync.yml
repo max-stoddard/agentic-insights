@@ -25,6 +25,7 @@ jobs:
       tag_name: ${{ steps.release.outputs.tag_name }}
       title: ${{ steps.release.outputs.title }}
     env:
+      GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
       RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
@@ -50,11 +51,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Ensure the current package is published
+      - name: Recover an unpublished tagged release
         shell: bash
         run: |
           CURRENT_VERSION="$(node -p "require('./packages/cli/package.json').version")"
-          npm view "agentic-insights@${CURRENT_VERSION}" version --registry https://registry.npmjs.org
+          PUBLISHED="$(npm view agentic-insights versions --json --registry https://registry.npmjs.org |
+            node -e 'const versions = JSON.parse(require("node:fs").readFileSync(0, "utf8")); console.log([versions].flat().includes(process.argv[1]));' "$CURRENT_VERSION")"
+          if [ "$PUBLISHED" = true ]; then
+            exit 0
+          fi
+          TAG_NAME="v${CURRENT_VERSION}"
+          if ! git merge-base --is-ancestor "refs/tags/${TAG_NAME}^{commit}" HEAD; then
+            echo "Cannot recover ${TAG_NAME}: its tag must point to a commit on main."
+            exit 1
+          fi
+          bash scripts/dispatch-release.sh "$TAG_NAME"
 
       - name: Generate and validate Portkey catalog
         id: sync
@@ -286,17 +297,18 @@ jobs:
     if: ${{ needs.prepare.outputs.decision == 'changed' }}
     runs-on: ubuntu-latest
     env:
+      GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
+      - name: Check out validated base
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.base_sha }}
+          persist-credentials: false
+
       - name: Dispatch and monitor release
         shell: bash
-        run: |
-          RELEASE_URL="$(gh workflow run release.yml --ref main -f tag_name="${{ needs.prepare.outputs.tag_name }}")"
-          RELEASE_RUN_ID="${RELEASE_URL##*/}"
-          if [[ ! "$RELEASE_RUN_ID" =~ ^[0-9]+$ ]]; then
-            echo "Unable to resolve the dispatched release run from: $RELEASE_URL"
-            exit 1
-          fi
-          echo "Release workflow: $RELEASE_URL" >> "$GITHUB_STEP_SUMMARY"
-          gh run watch "$RELEASE_RUN_ID" --exit-status
+        env:
+          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+        run: bash scripts/dispatch-release.sh "$TAG_NAME"

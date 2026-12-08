@@ -101,6 +101,31 @@ describe("Portkey pricing catalog transform", () => {
     ).toThrow(/Missing downloaded Portkey pricing file/);
   });
 
+  it("collapses equal-price model aliases and preserves conflicts for catalog validation", () => {
+    const file: PortkeyPricingFile = {
+      "Phi-4": { pricing_config: { pay_as_you_go: { request_token: { price: 0.00001 } } } },
+      "phi-4": { pricing_config: { pay_as_you_go: { request_token: { price: 0.00001 } } } },
+      "PHI-4": { pricing_config: { pay_as_you_go: { request_token: { price: 0.00002 } } } }
+    };
+    const catalog = transformPortkeyPricingCatalog(
+      [
+        {
+          name: "azure-ai.json",
+          path: "pricing/azure-ai.json",
+          download_url: "https://raw.githubusercontent.com/Portkey-AI/models/main/pricing/azure-ai.json",
+          type: "file"
+        }
+      ],
+      new Map([["azure-ai.json", file]]),
+      "2026-03-13T12:00:00.000Z",
+      "0123456789abcdef0123456789abcdef01234567"
+    );
+
+    expect(catalog.metadata.modelCount).toBe(2);
+    expect(catalog.entries.map((entry) => entry.model.toLowerCase())).toEqual(["phi-4", "phi-4"]);
+    expect(catalog.entries.map((entry) => entry.inputUsdPerMillion).sort()).toEqual([0.1, 0.2]);
+  });
+
   it("rejects malformed or negative upstream price nodes instead of silently treating them as free", () => {
     const index = [
       {

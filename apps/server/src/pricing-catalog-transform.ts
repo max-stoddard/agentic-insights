@@ -164,6 +164,24 @@ export function transformPortkeyPricingCatalog(
 
   providerSources.sort((left, right) => left.provider.localeCompare(right.provider));
 
+  const seenPrices = new Set<string>();
+  const distinctEntries = entries.filter((entry) => {
+    // Portkey can list differently cased aliases at the same price. Keep conflicting prices for validation.
+    const signature = JSON.stringify([
+      entry.provider,
+      entry.model.trim().toLowerCase(),
+      entry.sourceUrl,
+      entry.inputUsdPerMillion,
+      entry.cachedInputUsdPerMillion,
+      entry.outputUsdPerMillion
+    ]);
+    if (seenPrices.has(signature)) {
+      return false;
+    }
+    seenPrices.add(signature);
+    return true;
+  });
+
   return {
     metadata: {
       generatedAt,
@@ -172,9 +190,9 @@ export function transformPortkeyPricingCatalog(
       sourceDirectoryUrl: `https://github.com/Portkey-AI/models/tree/${sourceRevision}/pricing`,
       licenseUrl: `https://raw.githubusercontent.com/Portkey-AI/models/${sourceRevision}/LICENSE`,
       providerCount: providerSources.length,
-      modelCount: entries.length
+      modelCount: distinctEntries.length
     },
     providerSources,
-    entries
+    entries: distinctEntries
   };
 }

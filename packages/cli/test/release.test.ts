@@ -82,6 +82,7 @@ describe("release metadata", () => {
   it("defines unattended daily pricing validation and atomic release", () => {
     const ciWorkflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8");
     const syncWorkflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "pricing-sync.yml"), "utf8");
+    const releaseDispatch = fs.readFileSync(path.join(repoRoot, "scripts", "dispatch-release.sh"), "utf8");
     const releasePreparation = fs.readFileSync(
       path.join(repoRoot, "apps", "server", "src", "pricing-release-preparation.ts"),
       "utf8"
@@ -102,8 +103,13 @@ describe("release metadata", () => {
     expect(syncWorkflow).not.toContain("pricing-release-*");
     expect(syncWorkflow).toContain("pricing-source-unavailable");
     expect(syncWorkflow).toContain("gh issue close");
-    expect(syncWorkflow).toContain("gh workflow run release.yml --ref main");
-    expect(syncWorkflow).toContain("gh run watch");
+    expect(syncWorkflow).toContain('git merge-base --is-ancestor "refs/tags/${TAG_NAME}^{commit}" HEAD');
+    expect(syncWorkflow.match(/bash scripts\/dispatch-release\.sh "\$TAG_NAME"/g)).toHaveLength(2);
+    expect(syncWorkflow).toContain("GH_REPO: ${{ github.repository }}");
+    expect(releaseDispatch).toContain('gh api --method POST "repos/$repo/actions/workflows/release.yml/dispatches"');
+    expect(releaseDispatch).toContain("--field return_run_details=true");
+    expect(releaseDispatch).toContain(".workflow_run_id");
+    expect(releaseDispatch).toContain('gh run watch "$run_id" --repo "$repo" --exit-status');
     expect(syncWorkflow).toContain("actions: write");
     expect(syncWorkflow).not.toContain("approve_suspicious");
     expect(syncWorkflow).not.toContain("gh pr");
